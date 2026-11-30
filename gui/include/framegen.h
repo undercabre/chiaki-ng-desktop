@@ -23,6 +23,7 @@ struct FrameGenStats
     double diff = 0.0;           // last measured luma difference (duplicate detection)
     int late = 0;                // presents where the next real frame had not arrived
     int cuts = 0;                // scene cuts (no interpolation)
+    int resets = 0;              // history resets (timeline jumps, stale frames)
 };
 
 class FrameGenerator

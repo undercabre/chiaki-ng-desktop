@@ -351,11 +351,17 @@ struct FrameGenerator::Impl
     std::deque<double> intervals;
     std::deque<double> leads;
     double delay_s = 0.0;
+    std::deque<double> stream_deltas;   // time between consecutive stream frames (dups included)
+    double stream_interval_s = 1.0 / 60.0;
+    // health: GPU waits that time out or submits that fail
+    int failures = 0;
+    qint64 failure_window_us = 0;
 
     // tuning (environment overrides, for testing on the user's machine)
     double dup_min = 0.0015;
     double dup_max = 0.008;
     double dup_block = 0.03;
+    int max_dups = 1;          // repeats per real frame: 1 for a 30 fps game in a 60 fps stream
     double cut_thr = 0.12;
     double margin_s = 0.003;
     bool flip = false;
@@ -363,7 +369,7 @@ struct FrameGenerator::Impl
 
     // stats over the current period
     qint64 period_start_us = 0;
-    int st_stream = 0, st_distinct = 0, st_real = 0, st_gen = 0, st_late = 0, st_cuts = 0;
+    int st_stream = 0, st_distinct = 0, st_real = 0, st_gen = 0, st_late = 0, st_cuts = 0, st_resets = 0;
     double st_flow_ns = 0.0; int st_flow_n = 0;
     double st_warp_ns = 0.0; int st_warp_n = 0;
     double st_cpu_us = 0.0; int st_cpu_n = 0;
@@ -658,6 +664,7 @@ bool FrameGenerator::Impl::init(QString *why)
     }
 
     dup_min = envDouble("CHIAKI_FG_DUP_MIN", dup_min);
+    max_dups = qBound(1, static_cast<int>(envDouble("CHIAKI_FG_MAX_DUPS", max_dups)), 3);
     dup_max = envDouble("CHIAKI_FG_DUP_MAX", dup_max);
     dup_block = envDouble("CHIAKI_FG_DUP_BLOCK", dup_block);
     cut_thr = envDouble("CHIAKI_FG_CUT", cut_thr);
@@ -990,8 +997,11 @@ VkCommandBuffer FrameGenerator::Impl::beginCmd(bool of_queue, int *idx)
         winfo.semaphoreCount = 1;
         winfo.pSemaphores = &fg_sem;
         winfo.pValues = &vals[i];
-        if (vkWaitSemaphores(dev, &winfo, 1000000000ull) != VK_SUCCESS)
+        // never block the render thread for long: a busy GPU skips generation instead
+        if (vkWaitSemaphores(dev, &winfo, 50000000ull) != VK_SUCCESS) {
+            failures++;
             return VK_NULL_HANDLE;
+        }
     }
     if (of_queue && query_pending[i]) {
         // results of the previous use of this ring entry are ready now
@@ -1060,6 +1070,7 @@ bool FrameGenerator::Impl::submit(bool of_queue, VkCommandBuffer cmd, int idx,
     }
     if (res != VK_SUCCESS) {
         qCWarning(chiakiFrameGen) << "vkQueueSubmit failed:" << static_cast<int>(res);
+        failures++;
         return false;
     }
     fg_val = signal_val;
@@ -1237,8 +1248,10 @@ bool FrameGenerator::Impl::runFlow(Slot &prev, Slot &cur)
         winfo.semaphoreCount = 1;
         winfo.pSemaphores = &fg_sem;
         winfo.pValues = &last_of_val;
-        if (vkWaitSemaphores(dev, &winfo, 100000000ull) != VK_SUCCESS)
+        if (vkWaitSemaphores(dev, &winfo, 30000000ull) != VK_SUCCESS) {
+            failures++;
             return false;
+        }
     }
     // input = cur, reference = prev: the flow vectors point from cur to prev (flow_b) and the
     // backward vectors from prev to cur (flow_f)
@@ -1382,6 +1395,9 @@ void FrameGenerator::Impl::resetHistory()
     intervals.clear();
     leads.clear();
     delay_s = 0.0;
+    motion_ref = 0.02;
+    stream_deltas.clear();
+    stream_interval_s = 1.0 / 60.0;
 }
 
 void FrameGenerator::Impl::ingestFrame(const pl_frame *frame, double pts, const pl_render_params *params, const pl_frame *target)
@@ -1418,7 +1434,10 @@ void FrameGenerator::Impl::ingestFrame(const pl_frame *frame, double pts, const 
         if (measured) {
             last_diff = mean;
             const double thr = qBound(dup_min, 0.3 * motion_ref, dup_max);
-            const bool dup = mean < thr && max_block < dup_block && consecutive_dups < 3 && (pts - prev->pts) < 0.07;
+            // A repeat arrives one stream frame after the frame it repeats. A frame further away
+            // is new content even if it barely moved: never merge two real frames.
+            const bool dup = mean < thr && max_block < dup_block && consecutive_dups < max_dups &&
+                             (pts - prev->pts) < 1.5 * stream_interval_s * (consecutive_dups + 1);
             if (dup) {
                 consecutive_dups++;
                 return;
@@ -1530,8 +1549,22 @@ bool FrameGenerator::process(const pl_frame_mix *mix, double display_pts, double
         x.seen[x.seen_pos] = sig;
         x.seen_pos = (x.seen_pos + 1) % static_cast<int>(std::size(x.seen));
         const double pts = display_pts + mix->timestamps[i] * frame_dur;
+        // the stream timeline can jump (stall recovery, rebase): start over instead of
+        // skipping every frame until the clock catches up again
+        if (x.last_ingest_pts > -1e17 && (pts < x.last_ingest_pts - 0.25 || pts > x.last_ingest_pts + 1.0)) {
+            if (x.debug)
+                qCInfo(chiakiFrameGen) << "timeline jump" << (pts - x.last_ingest_pts) << "s, resetting";
+            x.resetHistory();
+            x.st_resets++;
+        }
         if (pts <= x.last_ingest_pts + 1e-4)
             continue;
+        if (x.last_ingest_pts > -1e17) {
+            x.stream_deltas.push_back(pts - x.last_ingest_pts);
+            while (x.stream_deltas.size() > 30)
+                x.stream_deltas.pop_front();
+            x.stream_interval_s = qBound(1.0 / 240.0, median(x.stream_deltas), 0.1);
+        }
         x.last_ingest_pts = pts;
         x.st_stream++;
         x.leads.push_back(pts - display_pts);
@@ -1574,7 +1607,25 @@ bool FrameGenerator::process(const pl_frame_mix *mix, double display_pts, double
             a = &x.fslots[x.hist.back()];
             if (target_time > a->pts + interval * 1.05)
                 x.st_late++;
+            // newest frame far in the past: never freeze on it, hand over to the normal path
+            if (target_time > a->pts + qMax(3.0 * interval, 0.15)) {
+                x.resetHistory();
+                x.st_resets++;
+                return false;
+            }
         }
+    }
+
+    // health watchdog: repeated GPU timeouts mean the GPU cannot keep up; turn generation off
+    // for this session rather than stutter (the normal path takes over)
+    if (begin_us - x.failure_window_us > 5000000) {
+        x.failure_window_us = begin_us;
+        x.failures = 0;
+    } else if (x.failures > 15) {
+        qCWarning(chiakiFrameGen) << "Frame generation disabled: GPU too slow (" << x.failures << "timeouts in 5 s)";
+        status_text = QStringLiteral("disabled: GPU too slow (repeated timeouts)");
+        init_ok = false;
+        return false;
     }
 
     pl_tex show = a->rgb;
@@ -1629,10 +1680,11 @@ bool FrameGenerator::takeStats(FrameGenStats *out, qint64 now_us)
     s.delay_ms = x.delay_s * 1000.0;
     s.diff = x.last_diff;
     s.late = x.st_late;
+    s.resets = x.st_resets;
     s.cuts = x.st_cuts;
     *out = s;
     x.period_start_us = now_us;
-    x.st_stream = x.st_distinct = x.st_real = x.st_gen = x.st_late = x.st_cuts = 0;
+    x.st_stream = x.st_distinct = x.st_real = x.st_gen = x.st_late = x.st_cuts = x.st_resets = 0;
     x.st_flow_ns = x.st_warp_ns = x.st_cpu_us = 0.0;
     x.st_flow_n = x.st_warp_n = x.st_cpu_n = 0;
     return true;

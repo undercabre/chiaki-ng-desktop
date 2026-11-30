@@ -297,6 +297,7 @@ private:
     // Frame generation (desktop fork): requested in the settings at startup, null when unavailable
     bool frame_gen_requested = false;
     bool mouse_stick_centered = false;
+    int raw_mouse = -1;  // -1 not tried, 0 unavailable, 1 Raw Input active
     bool handleMouseStick(QMouseEvent *event);
     FrameGenerator *frame_gen = nullptr;
     quint64 frame_gen_resets = 0;

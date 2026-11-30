@@ -10,4 +10,12 @@
 void CursorClipToWindow(QWindow *window);
 void CursorClipRelease();
 
+
+
+#include <functional>
+
+// Raw mouse movement (Windows Raw Input): counts straight from the mouse, without pointer
+// acceleration or cursor warping. Returns false where it is not available.
+bool RawMouseEnable(QWindow *window, std::function<void(long, long)> on_move);
+void RawMouseDisable();
 #endif

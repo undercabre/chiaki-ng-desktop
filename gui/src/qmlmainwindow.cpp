@@ -2860,7 +2860,7 @@ void QmlMainWindow::publishFrameGenStats()
         text = QStringLiteral("Frame gen: game %1 fps (stream %2)\n"
                               "shown %3 real + %4 generated\n"
                               "flow %5, interp %6, cpu %7\n"
-                              "delay +%8 ms, late %9, cuts %10, diff %11")
+                              "delay +%8 ms, late %9, cuts %10, resets %11, diff %12")
             .arg(s.content_fps, 0, 'f', 1)
             .arg(s.stream_fps, 0, 'f', 1)
             .arg(s.real_fps, 0, 'f', 0)
@@ -2869,6 +2869,7 @@ void QmlMainWindow::publishFrameGenStats()
             .arg(s.delay_ms, 0, 'f', 0)
             .arg(s.late)
             .arg(s.cuts)
+            .arg(s.resets)
             .arg(s.diff, 0, 'f', 4);
     }
     qCInfo(chiakiGui).noquote() << text.simplified();
@@ -7834,8 +7835,17 @@ bool QmlMainWindow::handleMouseStick(QMouseEvent *event)
     CursorClipToWindow(this);
     if (cursor().shape() != Qt::BlankCursor)
         setCursor(Qt::BlankCursor);
+    if (raw_mouse < 0) {
+        // Raw Input gives every mouse count (no pointer acceleration, no gaps between warps);
+        // the cursor position below is then only used to keep it centred
+        raw_mouse = RawMouseEnable(this, [this](long dx, long dy) {
+            if (session && !grab_input && isActive() && session->MouseStickEnabled())
+                session->HandleMouseStickDelta(dx, dy);
+        }) ? 1 : 0;
+        qCInfo(chiakiGui) << "Mouse game mode input:" << (raw_mouse ? "Raw Input" : "cursor position");
+    }
     const QPointF center(width() / 2, height() / 2);
-    if (mouse_stick_centered) {
+    if (mouse_stick_centered && raw_mouse != 1) {
         const QPointF d = event->position() - center;
         if (!d.isNull())
             session->HandleMouseStickDelta(d.x(), d.y());
