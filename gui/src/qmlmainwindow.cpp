@@ -125,36 +125,35 @@ public:
         setAutoFillBackground(false);
 
         auto *outer = new QHBoxLayout(this);
-        outer->setContentsMargins(0, 0, 6, 0);
+        outer->setContentsMargins(8, 8, 0, 0);
         outer->setSpacing(0);
-        outer->addStretch(1);
 
         auto *panel = new QFrame(this);
         panel->setObjectName(QStringLiteral("statsPanel"));
         panel->setStyleSheet(QStringLiteral(
             "#statsPanel {"
-            "  background: rgba(0, 0, 0, 140);"
-            "  border-radius: 10px;"
+            "  background: rgba(0, 0, 0, 100);"
+            "  border-radius: 4px;"
             "}"
             "QLabel { color: white; }"));
         panel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
 
         auto *panelLayout = new QVBoxLayout(panel);
-        panelLayout->setContentsMargins(14, 12, 14, 12);
-        panelLayout->setSpacing(8);
+        panelLayout->setContentsMargins(6, 4, 6, 4);
+        panelLayout->setSpacing(0);
 
         auto makeRow = [panelLayout](const QString &title, const QColor &valueColor, QFont titleFont, QFont valueFont, QLabel *&valueLabel) {
             auto *row = new QWidget(panelLayout->parentWidget());
             auto *rowLayout = new QHBoxLayout(row);
             rowLayout->setContentsMargins(0, 0, 0, 0);
-            rowLayout->setSpacing(8);
+            rowLayout->setSpacing(4);
             auto *titleLabel = new QLabel(title, row);
             titleLabel->setFont(titleFont);
-            titleLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            titleLabel->setMinimumWidth(110);
+            titleLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            titleLabel->setStyleSheet(QStringLiteral("color: rgba(255, 255, 255, 170);"));
             auto *value = new QLabel(row);
             value->setFont(valueFont);
-            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            value->setAlignment(Qt::AlignLeft | Qt::AlignTop);
             value->setStyleSheet(QStringLiteral("color: %1;").arg(valueColor.name()));
             value->setTextInteractionFlags(Qt::NoTextInteraction);
             valueLabel = value;
@@ -165,9 +164,9 @@ public:
         };
 
         QFont titleFont;
-        titleFont.setPixelSize(15);
+        titleFont.setPixelSize(10);
         QFont valueFont;
-        valueFont.setPixelSize(18);
+        valueFont.setPixelSize(11);
         valueFont.setBold(true);
 
         bitrateRow = makeRow(tr("Mbps"), QColor(QStringLiteral("#00a7ff")), titleFont, valueFont, bitrateValue);
@@ -177,12 +176,13 @@ public:
         droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, droppedFramesValue);
         lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, lostFramesValue);
         QFont frameGenFont;
-        frameGenFont.setPixelSize(14);
+        frameGenFont.setPixelSize(10);
         frameGenFont.setBold(true);
         frameGenRow = makeRow(tr("frame gen"), QColor(QStringLiteral("#a5d6a7")), titleFont, frameGenFont, frameGenValue);
         frameGenRow->setVisible(false);
 
-        outer->addWidget(panel, 0, Qt::AlignRight | Qt::AlignVCenter);
+        outer->addWidget(panel, 0, Qt::AlignLeft | Qt::AlignTop);
+        outer->addStretch(1);
 
         connect(owner, &QmlMainWindow::queueDepthAverageChanged, this, &StatsOverlayWidget::refresh);
         connect(owner, &QmlMainWindow::pendingFrameAgeChanged, this, &StatsOverlayWidget::refresh);
