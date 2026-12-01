@@ -108,6 +108,7 @@ FrameGenerator::~FrameGenerator() {}
 void FrameGenerator::reset() {}
 bool FrameGenerator::process(const pl_frame_mix *, double, double, const pl_render_params *, const pl_frame *, pl_frame *) { return false; }
 bool FrameGenerator::takeStats(FrameGenStats *, qint64) { return false; }
+void FrameGenerator::requestDisable(const QString &) {}
 
 #else
 
@@ -1510,6 +1511,12 @@ void FrameGenerator::reset()
 bool FrameGenerator::process(const pl_frame_mix *mix, double display_pts, double vsync_s,
                              const pl_render_params *ingest_params, const pl_frame *target, pl_frame *out)
 {
+    if (init_ok && disable_requested.load(std::memory_order_acquire)) {
+        QMutexLocker locker(&disable_mutex);
+        status_text = disable_reason;
+        init_ok = false;
+        qCWarning(chiakiFrameGen) << "Frame generation" << disable_reason;
+    }
     if (!init_ok || !mix || mix->num_frames <= 0 || !target || target->num_planes < 1 || !target->planes[0].texture)
         return false;
     Impl &x = *d;
@@ -1653,6 +1660,15 @@ bool FrameGenerator::process(const pl_frame_mix *mix, double display_pts, double
     x.st_cpu_us += static_cast<double>(end_us - begin_us);
     x.st_cpu_n++;
     return true;
+}
+
+void FrameGenerator::requestDisable(const QString &why)
+{
+    {
+        QMutexLocker locker(&disable_mutex);
+        disable_reason = why;
+    }
+    disable_requested.store(true, std::memory_order_release);
 }
 
 bool FrameGenerator::takeStats(FrameGenStats *out, qint64 now_us)

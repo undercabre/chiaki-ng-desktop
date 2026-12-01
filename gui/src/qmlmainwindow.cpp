@@ -5417,6 +5417,26 @@ renderer_backend_ready:
     dropped_frames_timer->start();
     connect(dropped_frames_timer, &QTimer::timeout, this, [this]() {
         int dropped_frames_next = dropped_frames_current.fetchAndStoreRelaxed(0);
+        // Self-protection: if the stream keeps losing frames while frame generation is on,
+        // turn generation off for this run so the game stays playable without any setting.
+        // The drops of the next seconds go to the log to tell whether generation was the cause.
+        const bool streaming = stream_session_active.loadAcquire() != 0;
+        if (frame_gen_watch_seconds > 0) {
+            frame_gen_watch_seconds--;
+            qCInfo(chiakiGui) << "Dropped frames after frame generation was turned off:" << dropped_frames_next << "/s";
+        }
+        if (streaming && frame_gen && frame_gen->ok() && dropped_frames_next >= 20) {
+            frame_gen_bad_seconds++;
+            qCWarning(chiakiGui) << "Heavy frame drops with frame generation on:" << dropped_frames_next
+                                 << "/s, second" << frame_gen_bad_seconds;
+            if (frame_gen_bad_seconds >= 3) {
+                frame_gen->requestDisable(QStringLiteral("disabled: %1 dropped frames/s").arg(dropped_frames_next));
+                frame_gen_bad_seconds = 0;
+                frame_gen_watch_seconds = 15;
+            }
+        } else {
+            frame_gen_bad_seconds = 0;
+        }
         if (dropped_frames != dropped_frames_next) {
             dropped_frames = dropped_frames_next;
             emit droppedFramesChanged();

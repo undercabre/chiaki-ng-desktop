@@ -301,6 +301,8 @@ private:
     bool handleMouseStick(QMouseEvent *event);
     FrameGenerator *frame_gen = nullptr;
     quint64 frame_gen_resets = 0;
+    int frame_gen_bad_seconds = 0;     // consecutive seconds with heavy frame drops while generating
+    int frame_gen_watch_seconds = 0;   // seconds left to log drops after an automatic disable
     QString frame_gen_stats;
     void publishFrameGenStats();
     QMutex direct_frame_mutex;

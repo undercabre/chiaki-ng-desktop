@@ -8,6 +8,8 @@
 #include <libplacebo/renderer.h>
 
 #include <QString>
+#include <QMutex>
+#include <atomic>
 
 struct FrameGenStats
 {
@@ -56,12 +58,18 @@ public:
 
     // Returns true about once per second with the stats of the last period
     bool takeStats(FrameGenStats *out, qint64 now_us);
+    // Thread-safe: turns generation off from another thread; the render thread applies it
+    // at the next process() call and the normal path takes over
+    void requestDisable(const QString &why);
 
 private:
     struct Impl;
     Impl *d = nullptr;
     bool init_ok = false;
     QString status_text;
+    std::atomic<bool> disable_requested{false};
+    QMutex disable_mutex;
+    QString disable_reason;
 };
 
 #endif // CHIAKI_GUI_FRAMEGEN_H
