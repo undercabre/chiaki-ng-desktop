@@ -2,6 +2,7 @@
 
 #include "streamsession.h"
 #include "settings.h"
+#include "playbackclock.h"
 
 #include <QMutex>
 #include <QAtomicInteger>
@@ -310,6 +311,9 @@ private:
     struct pl_frame direct_frame = {};
     QAtomicInteger<int> direct_frame_reset = 0;
     uint64_t ts_start = 0;
+    PlaybackClockGuard playback_clock_guard;
+    // Call with placebo_state_mutex held, after queueing a frame
+    void correctPlaybackClock(double queued_pts, double duration);
     double queue_pts_origin = -1.0;
     double newest_queued_frame_pts = -1.0;
     bool playback_started = false;

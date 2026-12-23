@@ -3298,8 +3298,10 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
             CHIAKI_NOISY_DEBUG().nospace()
                 << "[latency] pl_queue_push_us=" << (push_end_us - push_begin_us)
                 << " queue_depth=" << pl_queue_num_frames(placebo_queue);
-            if (!synthetic_warmup_frame)
+            if (!synthetic_warmup_frame) {
                 newest_queued_frame_pts = qMax(newest_queued_frame_pts, frame.pts);
+                correctPlaybackClock(src_frame.pts, frame.duration);
+            }
             queued = true;
         }
     }
@@ -3373,6 +3375,7 @@ void QmlMainWindow::presentFrame(ChiakiFfmpegFrame frame, int32_t frames_lost, q
                         << "[latency] pl_queue_push_promoted_us=" << (push_end_us - push_begin_us)
                         << " queue_depth=" << pl_queue_num_frames(placebo_queue);
                     newest_queued_frame_pts = qMax(newest_queued_frame_pts, promoted_pts);
+                    correctPlaybackClock(promoted_src_frame.pts, promoted_duration);
                     // Record that a promoted frame was queued so scheduling
                     // fires even when render pipeline is busy.  Do NOT set
                     // queued/queued_after_promotion here — the current frame
@@ -4288,6 +4291,21 @@ bool QmlMainWindow::enqueueKeptFrame(double queue_pts_origin_hint, bool deinterl
     return true;
 }
 
+void QmlMainWindow::correctPlaybackClock(double queued_pts, double duration)
+{
+    if (!playback_started || !ts_start) {
+        playback_clock_guard.reset();
+        return;
+    }
+    const int64_t now_us = static_cast<int64_t>(chiaki_time_now_monotonic_us());
+    const int64_t lag_us = now_us - static_cast<int64_t>(ts_start) - static_cast<int64_t>(queued_pts * 1000000.0);
+    const int64_t shift_us = playback_clock_guard.update(now_us, lag_us, static_cast<int64_t>(duration * 1000000.0));
+    if (shift_us <= 0)
+        return;
+    ts_start += static_cast<uint64_t>(shift_us);
+    qCInfo(chiakiGui) << "Playback clock was" << shift_us / 1000 << "ms ahead of the stream, moved back";
+}
+
 bool QmlMainWindow::queueStoredFrame(AVFrame *frame, double pts, float duration,
                                      void (*discard_cb)(const struct pl_source_frame *),
                                      bool synthetic_warmup)
@@ -4379,8 +4397,10 @@ bool QmlMainWindow::queueStoredFrame(AVFrame *frame, double pts, float duration,
             CHIAKI_NOISY_DEBUG().nospace()
                 << "[latency] pl_queue_push_stored_us=" << (push_end_us - push_begin_us)
                 << " queue_depth=" << pl_queue_num_frames(placebo_queue);
-            if (!synthetic_warmup)
+            if (!synthetic_warmup) {
                 newest_queued_frame_pts = qMax(newest_queued_frame_pts, pts);
+                correctPlaybackClock(src_frame.pts, duration);
+            }
         }
     }
 

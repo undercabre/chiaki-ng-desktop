@@ -45,6 +45,7 @@ set(SOURCE_FILES
 	include/qmlmainwindow.h
 	src/qmlmainwindow.cpp
 	include/framegen.h
+	include/playbackclock.h
 	include/cursorclip.h
 	src/framegen.cpp
 	src/cursorclip.cpp
